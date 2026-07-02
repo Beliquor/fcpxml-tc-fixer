@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+.AppleDouble
+
+# py2app build output
+build/
+dist/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Test files (personal project data)
+test/
+
+# Temporary exports
+*.fcpxmld
+*.xml
