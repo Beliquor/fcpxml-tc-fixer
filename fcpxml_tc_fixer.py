@@ -277,102 +277,143 @@ def run_convert(raw_path, log):
 # ── GUI ──────────────────────────────────────────────────────────────────────
 
 class App:
-    BG        = '#f5f5f7'
-    CARD      = '#ffffff'
-    ACCENT    = '#0071e3'
-    TEXT      = '#1d1d1f'
-    SECONDARY = '#86868b'
-    BORDER    = '#d2d2d7'
-    DARK_BG   = '#1c1c1e'
-    DARK_FG   = '#f5f5f7'
+    BG      = '#f5f5f7'
+    CARD    = '#ffffff'
+    ACCENT  = '#0071e3'
+    TEXT    = '#1d1d1f'
+    SUB     = '#6e6e73'
+    DASH    = '#c7c7cc'
+    DARK_BG = '#1c1c1e'
+    DARK_FG = '#ebebf0'
 
     def __init__(self):
         self.root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
         self.root.title('FCPXML TC 修正工具')
-        self.root.geometry('580x580')
+        self.root.geometry('520x590')
         self.root.resizable(False, False)
         self.root.configure(bg=self.BG)
         self._pending = None
+        self._canvas  = None
         self._build_ui()
 
     def _build_ui(self):
         r = self.root
         BG, CARD, ACCENT = self.BG, self.CARD, self.ACCENT
-        TEXT, SECONDARY, BORDER = self.TEXT, self.SECONDARY, self.BORDER
-        DARK_BG, DARK_FG = self.DARK_BG, self.DARK_FG
+        TEXT, SUB, DASH   = self.TEXT, self.SUB, self.DASH
+        DARK_BG, DARK_FG  = self.DARK_BG, self.DARK_FG
 
-        # ── Header ──────────────────────────────────────────────
-        tk.Label(r, text='FCPXML TC 修正工具',
-                 font=('Helvetica Neue', 22, 'bold'),
-                 bg=BG, fg=TEXT).pack(pady=(32, 5))
-        tk.Label(r, text='FCP → DaVinci 時間碼轉換',
-                 font=('Helvetica Neue', 13),
-                 bg=BG, fg=SECONDARY).pack(pady=(0, 22))
+        # ── Header（左對齊）────────────────────────────────────────
+        hdr = tk.Frame(r, bg=BG)
+        hdr.pack(fill='x', padx=28, pady=(32, 22))
+        tk.Label(hdr, text='FCPXML TC 修正工具',
+                 font=('Helvetica Neue', 20, 'bold'),
+                 bg=BG, fg=TEXT, anchor='w').pack(fill='x')
+        tk.Label(hdr, text='修正 Final Cut Pro → DaVinci Resolve 時間碼偏移',
+                 font=('Helvetica Neue', 12),
+                 bg=BG, fg=SUB, anchor='w').pack(fill='x', pady=(4, 0))
 
-        # ── Drop zone card ──────────────────────────────────────
-        drop_border = tk.Frame(r, bg=BORDER)
-        drop_border.pack(padx=32, fill='x', pady=(0, 18))
-        drop_card = tk.Frame(drop_border, bg=CARD)
-        drop_card.pack(fill='both', padx=1, pady=1)
-
-        arrow = tk.Label(drop_card, text='↓',
-                         font=('Helvetica Neue', 36),
-                         bg=CARD, fg=ACCENT)
-        arrow.pack(pady=(24, 6))
-
-        drop_lbl = tk.Label(drop_card, text='將 .fcpxmld 拖曳至此',
-                            font=('Helvetica Neue', 14),
-                            bg=CARD, fg=TEXT)
-        drop_lbl.pack()
-
-        pick_lbl = tk.Label(drop_card, text='或點擊選擇檔案…',
-                            font=('Helvetica Neue', 11),
-                            bg=CARD, fg=ACCENT, cursor='hand2')
-        pick_lbl.pack(pady=(5, 24))
-        pick_lbl.bind('<Button-1>', lambda e: self._pick())
-
+        # ── Drop zone（Canvas 虛線圓角框）──────────────────────────
+        self._canvas = tk.Canvas(r, height=108, bg=BG,
+                                 highlightthickness=0, cursor='hand2')
+        self._canvas.pack(padx=28, fill='x')
+        self._canvas.bind('<Configure>', lambda e: self._redraw_drop())
+        self._canvas.bind('<Button-1>', lambda e: self._pick())
         if HAS_DND:
-            for w in [drop_border, drop_card, arrow, drop_lbl, pick_lbl]:
-                w.drop_target_register(DND_FILES)
-                w.dnd_bind('<<Drop>>', self._on_drop)
+            self._canvas.drop_target_register(DND_FILES)
+            self._canvas.dnd_bind('<<Drop>>', self._on_drop)
 
-        # ── Convert button ──────────────────────────────────────
+        # ── Button ────────────────────────────────────────────────
         self.btn = tk.Button(
-            r,
-            text='修正並輸出 FCPXML',
-            font=('Helvetica Neue', 15, 'bold'),
+            r, text='修正並輸出 FCPXML',
+            font=('Helvetica Neue', 14, 'bold'),
             bg=ACCENT, fg='white',
             activebackground='#0077ed', activeforeground='white',
             disabledforeground='#8ab4d8',
-            relief='flat', padx=16, pady=14,
+            relief='flat', pady=13,
             cursor='hand2',
             command=self._run, state='disabled')
-        self.btn.pack(padx=32, fill='x')
+        self.btn.pack(padx=28, fill='x', pady=(14, 0))
 
-        # ── Log header ──────────────────────────────────────────
+        # ── Log header ────────────────────────────────────────────
         log_bar = tk.Frame(r, bg=BG)
-        log_bar.pack(padx=32, fill='x', pady=(18, 5))
+        log_bar.pack(padx=28, fill='x', pady=(22, 6))
         tk.Label(log_bar, text='記錄',
                  font=('Helvetica Neue', 11, 'bold'),
-                 bg=BG, fg=SECONDARY).pack(side='left')
+                 bg=BG, fg=SUB).pack(side='left')
         tk.Button(log_bar, text='清除',
                   font=('Helvetica Neue', 11),
-                  bg=BG, fg=ACCENT, relief='flat',
-                  bd=0, padx=0, pady=0, cursor='hand2',
+                  bg=BG, fg=ACCENT, relief='flat', bd=0,
+                  cursor='hand2',
                   activebackground=BG, activeforeground='#0077ed',
                   command=self._clear).pack(side='right')
 
-        # ── Log area ────────────────────────────────────────────
+        # ── Log area ──────────────────────────────────────────────
         self.log_w = scrolledtext.ScrolledText(
-            r, font=('Menlo', 11), height=10, state='disabled',
+            r, font=('Menlo', 11), height=9, state='disabled',
             bg=DARK_BG, fg=DARK_FG, insertbackground=DARK_FG,
-            relief='flat', borderwidth=0,
-            padx=14, pady=12)
-        self.log_w.pack(padx=32, pady=(0, 28), fill='both', expand=True)
+            relief='flat', borderwidth=0, padx=14, pady=12)
+        self.log_w.pack(padx=28, pady=(0, 28), fill='both', expand=True)
 
         if not HAS_DND:
             self._write('⚠  tkinterdnd2 未安裝，請用「選擇檔案」')
-            self._write('')
+
+    def _redraw_drop(self):
+        """重繪 drop zone canvas：虛線圓角框 + 中央說明文字。"""
+        c = self._canvas
+        w = c.winfo_width()
+        h = c.winfo_height()
+        if w < 10:
+            return
+        c.delete('all')
+
+        # 白色卡片背景
+        pad = 0
+        rr  = 12
+        c.create_rectangle(pad, pad, w - pad, h - pad,
+                            fill=self.CARD, outline='', tags='bg')
+
+        # 虛線圓角邊框（用線段 + arc 拼出四角）
+        x1, y1, x2, y2 = 5, 5, w - 5, h - 5
+        dk = (6, 5)
+        lw = 1.5
+        col = self.DASH
+        ao = dict(outline=col, style='arc', width=lw)
+        # 四角 arc
+        c.create_arc(x1,        y1,        x1+2*rr, y1+2*rr, start=90,  extent=90, **ao)
+        c.create_arc(x2-2*rr,   y1,        x2,      y1+2*rr, start=0,   extent=90, **ao)
+        c.create_arc(x2-2*rr,   y2-2*rr,   x2,      y2,      start=270, extent=90, **ao)
+        c.create_arc(x1,        y2-2*rr,   x1+2*rr, y2,      start=180, extent=90, **ao)
+        # 四邊虛線
+        c.create_line(x1+rr, y1,    x2-rr, y1,    fill=col, dash=dk, width=lw)
+        c.create_line(x2,    y1+rr, x2,    y2-rr, fill=col, dash=dk, width=lw)
+        c.create_line(x2-rr, y2,    x1+rr, y2,    fill=col, dash=dk, width=lw)
+        c.create_line(x1,    y2-rr, x1,    y1+rr, fill=col, dash=dk, width=lw)
+
+        cx, cy = w // 2, h // 2
+        if self._pending:
+            name = os.path.basename(
+                self._pending.strip().strip('{}').strip('"'))
+            c.create_text(cx, cy - 12,
+                          text='📂',
+                          font=('Helvetica Neue', 24),
+                          fill=self.ACCENT)
+            c.create_text(cx, cy + 16,
+                          text=name,
+                          font=('Helvetica Neue', 12),
+                          fill=self.TEXT)
+        else:
+            c.create_text(cx, cy - 14,
+                          text='↓',
+                          font=('Helvetica Neue', 26),
+                          fill=self.ACCENT)
+            c.create_text(cx, cy + 10,
+                          text='將 .fcpxmld 拖曳至此',
+                          font=('Helvetica Neue', 13),
+                          fill=self.TEXT)
+            c.create_text(cx, cy + 30,
+                          text='或點按選擇…',
+                          font=('Helvetica Neue', 11),
+                          fill=self.ACCENT)
 
     def _write(self, msg):
         self.log_w.configure(state='normal')
@@ -388,8 +429,9 @@ class App:
 
     def _set_file(self, path):
         self._pending = path
+        self._redraw_drop()
         name = os.path.basename(path.strip().strip('{}').strip('"'))
-        self._write(f'📂 已選：{name}\n')
+        self._write(f'已選：{name}\n')
         self.btn.configure(state='normal')
 
     def _on_drop(self, event):
@@ -397,12 +439,13 @@ class App:
         self._set_file(event.data)
 
     def _pick(self):
-        path = filedialog.askdirectory(title='選擇 .fcpxmld 資料夾')
-        if not path:
-            path = filedialog.askopenfilename(
-                title='選擇 .fcpxml 檔案',
-                filetypes=[('FCPXML', '*.fcpxml'), ('所有檔案', '*.*')]
-            )
+        if getattr(self, '_pick_open', False):
+            return
+        self._pick_open = True
+        try:
+            path = filedialog.askdirectory(title='選擇 .fcpxmld 資料夾')
+        finally:
+            self._pick_open = False
         if path:
             self._clear()
             self._set_file(path)
