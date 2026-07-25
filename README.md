@@ -31,7 +31,7 @@ brew install ffmpeg
 
 ### 使用 .app（推薦）
 
-1. 下載 `FCPXML TC修正工具.app`
+1. 從 [Releases](https://github.com/Beliquor/fcpxml-tc-fixer/releases) 下載最新版 zip，解壓縮後將 `.app` 拖入 `/Applications`
 2. **第一次開啟**：在 Finder 中對 `.app` 按右鍵 → 選「開啟」→ 在跳出的警告視窗按「開啟」
    > macOS Gatekeeper 會封鎖未簽署的 App，右鍵開啟可繞過此限制。之後直接雙擊即可。
 3. 拖入 `.fcpxmld` 專案資料夾，選擇輸出位置，按「執行」
