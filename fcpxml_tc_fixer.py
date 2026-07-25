@@ -322,10 +322,18 @@ if HAS_WEBVIEW:
     class App:
         def __init__(self):
             self._api = Api()
-            html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ui.html')
+            import sys
+            if getattr(sys, 'frozen', False):
+                base = os.environ.get('RESOURCEPATH',
+                       os.path.dirname(sys.executable))
+            else:
+                base = os.path.dirname(os.path.abspath(__file__))
+            html_path = os.path.join(base, 'ui.html')
+            with open(html_path, 'r', encoding='utf-8') as f:
+                html_content = f.read()
             self._window = webview.create_window(
                 'FCPXML TC 修正工具',
-                url=f'file://{html_path}',
+                html=html_content,
                 js_api=self._api,
                 width=500, height=560,
                 resizable=False,
