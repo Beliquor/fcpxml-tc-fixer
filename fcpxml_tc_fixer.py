@@ -9,18 +9,25 @@ Sony 相機不論 DF/NDF，rtmd stream 的 TC string 都用冒號分隔，
 必須讀取 M4ROOT M01.XML sidecar 的 LtcChange DF bit 才能正確判斷。
 """
 
-import tkinter as tk
-from tkinter import filedialog, scrolledtext
 import subprocess, json, os, threading, re
 from fractions import Fraction
 import xml.etree.ElementTree as ET
 from urllib.parse import unquote
 
 try:
-    from tkinterdnd2 import DND_FILES, TkinterDnD
-    HAS_DND = True
+    import webview
+    HAS_WEBVIEW = True
 except ImportError:
-    HAS_DND = False
+    HAS_WEBVIEW = False
+
+if not HAS_WEBVIEW:
+    import tkinter as tk
+    from tkinter import filedialog, scrolledtext
+    try:
+        from tkinterdnd2 import DND_FILES, TkinterDnD
+        HAS_DND = True
+    except ImportError:
+        HAS_DND = False
 
 
 # ── 工具路徑 ─────────────────────────────────────────────────────────────────
@@ -276,197 +283,224 @@ def run_convert(raw_path, log):
 
 # ── GUI ──────────────────────────────────────────────────────────────────────
 
-class App:
-    BG      = '#f5f5f7'
-    CARD    = '#ffffff'
-    ACCENT  = '#0071e3'
-    TEXT    = '#1d1d1f'
-    SUB     = '#6e6e73'
-    DASH    = '#c7c7cc'
-    DARK_BG = '#1c1c1e'
-    DARK_FG = '#ebebf0'
+if HAS_WEBVIEW:
+    class Api:
+        """Python ↔ JS bridge：JS 透過 window.pywebview.api 呼叫這些方法。"""
 
-    def __init__(self):
-        self.root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
-        self.root.title('FCPXML TC 修正工具')
-        self.root.geometry('520x590')
-        self.root.resizable(False, False)
-        self.root.configure(bg=self.BG)
-        self._pending = None
-        self._canvas  = None
-        self._build_ui()
+        def __init__(self):
+            self._window = None
 
-    def _build_ui(self):
-        r = self.root
-        BG, CARD, ACCENT = self.BG, self.CARD, self.ACCENT
-        TEXT, SUB, DASH   = self.TEXT, self.SUB, self.DASH
-        DARK_BG, DARK_FG  = self.DARK_BG, self.DARK_FG
+        def set_window(self, w):
+            self._window = w
 
-        # ── Header（左對齊）────────────────────────────────────────
-        hdr = tk.Frame(r, bg=BG)
-        hdr.pack(fill='x', padx=28, pady=(32, 22))
-        tk.Label(hdr, text='FCPXML TC 修正工具',
-                 font=('Helvetica Neue', 20, 'bold'),
-                 bg=BG, fg=TEXT, anchor='w').pack(fill='x')
-        tk.Label(hdr, text='修正 Final Cut Pro → DaVinci Resolve 時間碼偏移',
-                 font=('Helvetica Neue', 12),
-                 bg=BG, fg=SUB, anchor='w').pack(fill='x', pady=(4, 0))
+        def pick_folder(self):
+            result = self._window.create_file_dialog(
+                webview.FileDialog.OPEN,
+                allow_multiple=False,
+                file_types=('FCPXML Document (*.fcpxmld)', 'FCPXML File (*.fcpxml)'))
+            return result[0] if result else None
 
-        # ── Drop zone（Canvas 虛線圓角框）──────────────────────────
-        self._canvas = tk.Canvas(r, height=108, bg=BG,
-                                 highlightthickness=0, cursor='hand2')
-        self._canvas.pack(padx=28, fill='x')
-        self._canvas.bind('<Configure>', lambda e: self._redraw_drop())
-        self._canvas.bind('<Button-1>', lambda e: self._pick())
-        if HAS_DND:
-            self._canvas.drop_target_register(DND_FILES)
-            self._canvas.dnd_bind('<<Drop>>', self._on_drop)
+        def run_convert(self, raw_path):
+            def log(msg):
+                import json
+                self._window.evaluate_js(
+                    f'window.appendLog({json.dumps(msg + chr(10))})')
+            paths = _paths(raw_path)
+            if not paths:
+                log('❌ 不支援的格式（請拖入 .fcpxmld 資料夾或 .fcpxml 檔案）')
+                return
+            xml_path = paths['xml']
+            if not os.path.exists(xml_path):
+                log('❌ 找不到 Info.fcpxml')
+                return
+            out_xml = paths['stem'] + '_tc_fixed.fcpxml'
+            log('─' * 44)
+            log(f'輸出：{os.path.basename(out_xml)}')
+            log('')
+            fix_fcpxml_asset_starts(xml_path, out_xml, log)
 
-        # ── Button ────────────────────────────────────────────────
-        self.btn = tk.Button(
-            r, text='修正並輸出 FCPXML',
-            font=('Helvetica Neue', 14, 'bold'),
-            bg=ACCENT, fg='white',
-            activebackground='#0077ed', activeforeground='white',
-            disabledforeground='#8ab4d8',
-            relief='flat', pady=13,
-            cursor='hand2',
-            command=self._run, state='disabled')
-        self.btn.pack(padx=28, fill='x', pady=(14, 0))
+    class App:
+        def __init__(self):
+            self._api = Api()
+            import sys
+            if getattr(sys, 'frozen', False):
+                base = os.environ.get('RESOURCEPATH',
+                       os.path.dirname(sys.executable))
+            else:
+                base = os.path.dirname(os.path.abspath(__file__))
+            html_path = os.path.join(base, 'ui.html')
+            with open(html_path, 'r', encoding='utf-8') as f:
+                html_content = f.read()
+            self._window = webview.create_window(
+                'FCPXML TC 修正工具',
+                html=html_content,
+                js_api=self._api,
+                width=500, height=560,
+                resizable=False,
+                min_size=(500, 560))
+            self._api.set_window(self._window)
 
-        # ── Log header ────────────────────────────────────────────
-        log_bar = tk.Frame(r, bg=BG)
-        log_bar.pack(padx=28, fill='x', pady=(22, 6))
-        tk.Label(log_bar, text='記錄',
-                 font=('Helvetica Neue', 11, 'bold'),
-                 bg=BG, fg=SUB).pack(side='left')
-        tk.Button(log_bar, text='清除',
-                  font=('Helvetica Neue', 11),
-                  bg=BG, fg=ACCENT, relief='flat', bd=0,
-                  cursor='hand2',
-                  activebackground=BG, activeforeground='#0077ed',
-                  command=self._clear).pack(side='right')
+        def run(self):
+            webview.start(debug=False)
 
-        # ── Log area ──────────────────────────────────────────────
-        self.log_w = scrolledtext.ScrolledText(
-            r, font=('Menlo', 11), height=9, state='disabled',
-            bg=DARK_BG, fg=DARK_FG, insertbackground=DARK_FG,
-            relief='flat', borderwidth=0, padx=14, pady=12)
-        self.log_w.pack(padx=28, pady=(0, 28), fill='both', expand=True)
+else:
+    # ── Fallback: 純 tkinter（pywebview 未安裝時）────────────────────
+    class App:
+        BG      = '#f5f5f7'
+        CARD    = '#ffffff'
+        ACCENT  = '#0071e3'
+        TEXT    = '#1d1d1f'
+        SUB     = '#6e6e73'
+        DASH    = '#c7c7cc'
+        DARK_BG = '#1c1c1e'
+        DARK_FG = '#ebebf0'
 
-        if not HAS_DND:
-            self._write('⚠  tkinterdnd2 未安裝，請用「選擇檔案」')
+        def __init__(self):
+            self.root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
+            self.root.title('FCPXML TC 修正工具')
+            self.root.geometry('520x590')
+            self.root.resizable(False, False)
+            self.root.configure(bg=self.BG)
+            self._pending = None
+            self._canvas  = None
+            self._build_ui()
 
-    def _redraw_drop(self):
-        """重繪 drop zone canvas：虛線圓角框 + 中央說明文字。"""
-        c = self._canvas
-        w = c.winfo_width()
-        h = c.winfo_height()
-        if w < 10:
-            return
-        c.delete('all')
+        def _build_ui(self):
+            r = self.root
+            BG, CARD, ACCENT = self.BG, self.CARD, self.ACCENT
+            TEXT, SUB, DASH   = self.TEXT, self.SUB, self.DASH
+            DARK_BG, DARK_FG  = self.DARK_BG, self.DARK_FG
 
-        # 白色卡片背景
-        pad = 0
-        rr  = 12
-        c.create_rectangle(pad, pad, w - pad, h - pad,
-                            fill=self.CARD, outline='', tags='bg')
+            hdr = tk.Frame(r, bg=BG)
+            hdr.pack(fill='x', padx=28, pady=(32, 22))
+            tk.Label(hdr, text='FCPXML TC 修正工具',
+                     font=('Helvetica Neue', 20, 'bold'),
+                     bg=BG, fg=TEXT, anchor='w').pack(fill='x')
+            tk.Label(hdr, text='修正 Final Cut Pro → DaVinci Resolve 時間碼偏移',
+                     font=('Helvetica Neue', 12),
+                     bg=BG, fg=SUB, anchor='w').pack(fill='x', pady=(4, 0))
 
-        # 虛線圓角邊框（用線段 + arc 拼出四角）
-        x1, y1, x2, y2 = 5, 5, w - 5, h - 5
-        dk = (6, 5)
-        lw = 1.5
-        col = self.DASH
-        ao = dict(outline=col, style='arc', width=lw)
-        # 四角 arc
-        c.create_arc(x1,        y1,        x1+2*rr, y1+2*rr, start=90,  extent=90, **ao)
-        c.create_arc(x2-2*rr,   y1,        x2,      y1+2*rr, start=0,   extent=90, **ao)
-        c.create_arc(x2-2*rr,   y2-2*rr,   x2,      y2,      start=270, extent=90, **ao)
-        c.create_arc(x1,        y2-2*rr,   x1+2*rr, y2,      start=180, extent=90, **ao)
-        # 四邊虛線
-        c.create_line(x1+rr, y1,    x2-rr, y1,    fill=col, dash=dk, width=lw)
-        c.create_line(x2,    y1+rr, x2,    y2-rr, fill=col, dash=dk, width=lw)
-        c.create_line(x2-rr, y2,    x1+rr, y2,    fill=col, dash=dk, width=lw)
-        c.create_line(x1,    y2-rr, x1,    y1+rr, fill=col, dash=dk, width=lw)
+            self._canvas = tk.Canvas(r, height=108, bg=BG,
+                                     highlightthickness=0, cursor='hand2')
+            self._canvas.pack(padx=28, fill='x')
+            self._canvas.bind('<Configure>', lambda e: self._redraw_drop())
+            self._canvas.bind('<Button-1>', lambda e: self._pick())
+            if HAS_DND:
+                self._canvas.drop_target_register(DND_FILES)
+                self._canvas.dnd_bind('<<Drop>>', self._on_drop)
 
-        cx, cy = w // 2, h // 2
-        if self._pending:
-            name = os.path.basename(
-                self._pending.strip().strip('{}').strip('"'))
-            c.create_text(cx, cy - 12,
-                          text='📂',
-                          font=('Helvetica Neue', 24),
-                          fill=self.ACCENT)
-            c.create_text(cx, cy + 16,
-                          text=name,
-                          font=('Helvetica Neue', 12),
-                          fill=self.TEXT)
-        else:
-            c.create_text(cx, cy - 14,
-                          text='↓',
-                          font=('Helvetica Neue', 26),
-                          fill=self.ACCENT)
-            c.create_text(cx, cy + 10,
-                          text='將 .fcpxmld 拖曳至此',
-                          font=('Helvetica Neue', 13),
-                          fill=self.TEXT)
-            c.create_text(cx, cy + 30,
-                          text='或點按選擇…',
-                          font=('Helvetica Neue', 11),
-                          fill=self.ACCENT)
+            self.btn = tk.Button(
+                r, text='修正並輸出 FCPXML',
+                font=('Helvetica Neue', 14, 'bold'),
+                bg=ACCENT, fg='white',
+                activebackground='#0077ed', activeforeground='white',
+                disabledforeground='#8ab4d8',
+                relief='flat', pady=13, cursor='hand2',
+                command=self._run, state='disabled')
+            self.btn.pack(padx=28, fill='x', pady=(14, 0))
 
-    def _write(self, msg):
-        self.log_w.configure(state='normal')
-        self.log_w.insert('end', msg + '\n')
-        self.log_w.configure(state='disabled')
-        self.log_w.see('end')
-        self.root.update_idletasks()
+            log_bar = tk.Frame(r, bg=BG)
+            log_bar.pack(padx=28, fill='x', pady=(22, 6))
+            tk.Label(log_bar, text='記錄',
+                     font=('Helvetica Neue', 11, 'bold'),
+                     bg=BG, fg=SUB).pack(side='left')
+            tk.Button(log_bar, text='清除',
+                      font=('Helvetica Neue', 11),
+                      bg=BG, fg=ACCENT, relief='flat', bd=0,
+                      cursor='hand2',
+                      activebackground=BG, activeforeground='#0077ed',
+                      command=self._clear).pack(side='right')
 
-    def _clear(self):
-        self.log_w.configure(state='normal')
-        self.log_w.delete('1.0', 'end')
-        self.log_w.configure(state='disabled')
+            self.log_w = scrolledtext.ScrolledText(
+                r, font=('Menlo', 11), height=9, state='disabled',
+                bg=DARK_BG, fg=DARK_FG, insertbackground=DARK_FG,
+                relief='flat', borderwidth=0, padx=14, pady=12)
+            self.log_w.pack(padx=28, pady=(0, 28), fill='both', expand=True)
 
-    def _set_file(self, path):
-        self._pending = path
-        self._redraw_drop()
-        name = os.path.basename(path.strip().strip('{}').strip('"'))
-        self._write(f'已選：{name}\n')
-        self.btn.configure(state='normal')
+            if not HAS_DND:
+                self._write('⚠  tkinterdnd2 未安裝，請用「選擇檔案」')
 
-    def _on_drop(self, event):
-        self._clear()
-        self._set_file(event.data)
+        def _redraw_drop(self):
+            c = self._canvas
+            w, h = c.winfo_width(), c.winfo_height()
+            if w < 10:
+                return
+            c.delete('all')
+            rr = 12
+            c.create_rectangle(0, 0, w, h, fill=self.CARD, outline='')
+            x1, y1, x2, y2 = 5, 5, w-5, h-5
+            dk, lw, col = (6, 5), 1.5, self.DASH
+            ao = dict(outline=col, style='arc', width=lw)
+            c.create_arc(x1,      y1,      x1+2*rr, y1+2*rr, start=90,  extent=90, **ao)
+            c.create_arc(x2-2*rr, y1,      x2,      y1+2*rr, start=0,   extent=90, **ao)
+            c.create_arc(x2-2*rr, y2-2*rr, x2,      y2,      start=270, extent=90, **ao)
+            c.create_arc(x1,      y2-2*rr, x1+2*rr, y2,      start=180, extent=90, **ao)
+            c.create_line(x1+rr, y1,    x2-rr, y1,    fill=col, dash=dk, width=lw)
+            c.create_line(x2,    y1+rr, x2,    y2-rr, fill=col, dash=dk, width=lw)
+            c.create_line(x2-rr, y2,    x1+rr, y2,    fill=col, dash=dk, width=lw)
+            c.create_line(x1,    y2-rr, x1,    y1+rr, fill=col, dash=dk, width=lw)
+            cx, cy = w//2, h//2
+            if self._pending:
+                name = os.path.basename(self._pending.strip().strip('{}').strip('"'))
+                c.create_text(cx, cy-12, text='📂', font=('Helvetica Neue', 24), fill=self.ACCENT)
+                c.create_text(cx, cy+16, text=name, font=('Helvetica Neue', 12), fill=self.TEXT)
+            else:
+                c.create_text(cx, cy-14, text='↓',  font=('Helvetica Neue', 26), fill=self.ACCENT)
+                c.create_text(cx, cy+10, text='將 .fcpxmld 拖曳至此', font=('Helvetica Neue', 13), fill=self.TEXT)
+                c.create_text(cx, cy+30, text='或點按選擇…', font=('Helvetica Neue', 11), fill=self.ACCENT)
 
-    def _pick(self):
-        if getattr(self, '_pick_open', False):
-            return
-        self._pick_open = True
-        try:
-            path = filedialog.askdirectory(title='選擇 .fcpxmld 資料夾')
-        finally:
-            self._pick_open = False
-        if path:
-            self._clear()
-            self._set_file(path)
+        def _write(self, msg):
+            self.log_w.configure(state='normal')
+            self.log_w.insert('end', msg + '\n')
+            self.log_w.configure(state='disabled')
+            self.log_w.see('end')
+            self.root.update_idletasks()
 
-    def _run(self):
-        if not self._pending:
-            return
-        self.btn.configure(state='disabled')
-        path = self._pending
+        def _clear(self):
+            self.log_w.configure(state='normal')
+            self.log_w.delete('1.0', 'end')
+            self.log_w.configure(state='disabled')
 
-        def done():
+        def _set_file(self, path):
+            self._pending = path
+            self._redraw_drop()
+            name = os.path.basename(path.strip().strip('{}').strip('"'))
+            self._write(f'已選：{name}\n')
             self.btn.configure(state='normal')
 
-        def task():
-            run_convert(path, self._write)
-            self.root.after(0, done)
+        def _on_drop(self, event):
+            self._clear()
+            self._set_file(event.data)
 
-        threading.Thread(target=task, daemon=True).start()
+        def _pick(self):
+            if getattr(self, '_pick_open', False):
+                return
+            self._pick_open = True
+            try:
+                path = filedialog.askdirectory(title='選擇 .fcpxmld 資料夾')
+            finally:
+                self._pick_open = False
+            if path:
+                self._clear()
+                self._set_file(path)
 
-    def run(self):
-        self.root.mainloop()
+        def _run(self):
+            if not self._pending:
+                return
+            self.btn.configure(state='disabled')
+            path = self._pending
+
+            def done():
+                self.btn.configure(state='normal')
+
+            def task():
+                run_convert(path, self._write)
+                self.root.after(0, done)
+
+            threading.Thread(target=task, daemon=True).start()
+
+        def run(self):
+            self.root.mainloop()
 
 
 if __name__ == '__main__':

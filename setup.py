@@ -1,25 +1,33 @@
 from setuptools import setup
-import os, shutil
 
 APP = ['fcpxml_tc_fixer.py']
 
 OPTIONS = {
     'argv_emulation': False,
     'semi_standalone': False,
+    'iconfile': 'AppIcon.icns',
+    'resources': ['ui.html'],
+    'packages': [
+        'webview',
+        'bottle',
+        'proxy_tools',
+        'objc',
+        'Foundation',
+        'AppKit',
+        'WebKit',
+        'UniformTypeIdentifiers',
+    ],
     'includes': [
-        'tkinter', 'tkinter.scrolledtext',
         'xml.etree.ElementTree',
         'fractions', 'json', 'subprocess',
-        'urllib.parse', 'threading', 'importlib',
+        'urllib.parse', 'threading',
     ],
-    'packages': ['tkinterdnd2'],
-    'excludes': ['DaVinciResolveScript'],   # 從使用者的 DaVinci 安裝載入
     'plist': {
         'CFBundleName': 'FCPXML TC修正工具',
         'CFBundleDisplayName': 'FCPXML TC修正工具',
         'CFBundleIdentifier': 'com.beliquor.fcpxml-tc-fixer',
-        'CFBundleVersion': '1.0.0',
-        'CFBundleShortVersionString': '1.0',
+        'CFBundleVersion': '2.0.0',
+        'CFBundleShortVersionString': '2.0',
         'NSHumanReadableCopyright': '© 2026 beliquor Tsai',
         'LSMinimumSystemVersion': '11.0',
         'NSHighResolutionCapable': True,

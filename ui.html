@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FCPXML TC 修正工具</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+
+  :root {
+    --bg:      #d8d8d8;
+    --card:    #f0f0f0;
+    --text:    #1a1a1a;
+    --sub:     #6a6a6a;
+    --border:  #c0c0c0;
+    --dash:    #b0b0b0;
+    --btn-bg:  #b83a28;
+    --btn-h:   #cc4430;
+    --btn-text:#ffffff;
+    --log-bg:  #1c1c1e;
+    --log-fg:  #d8d8dc;
+    --radius:  12px;
+  }
+
+  body {
+    font-family: -apple-system, 'Helvetica Neue', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 32px 28px 24px;
+    gap: 0;
+    user-select: none;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  .header { margin-bottom: 16px; }
+  .header h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    line-height: 1.2;
+  }
+  .header p {
+    font-size: 13px;
+    color: var(--sub);
+    margin-top: 4px;
+  }
+
+  /* ── Drop zone ── */
+  .drop-zone {
+    background: var(--card);
+    border: 1.5px dashed var(--dash);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 16px 20px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    margin-bottom: 12px;
+    min-height: 86px;
+  }
+  .drop-zone:hover { border-color: var(--text); }
+  .drop-zone.over  { border-color: var(--text); background: rgba(0,0,0,0.04); }
+  .drop-zone.has-file { border-style: solid; border-color: var(--text); }
+
+  .drop-icon { font-size: 28px; line-height: 1; color: var(--sub); }
+  .drop-main {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .drop-sub {
+    font-size: 12px;
+    color: var(--sub);
+  }
+  .drop-filename {
+    font-size: 12px;
+    color: var(--sub);
+    max-width: 340px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── Button ── */
+  .run-btn {
+    width: 100%;
+    height: 44px;
+    background: var(--btn-bg);
+    color: var(--btn-text);
+    border: none;
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, opacity 0.12s;
+    margin-bottom: 16px;
+    letter-spacing: -0.1px;
+  }
+  .run-btn:hover:not(:disabled) { background: var(--btn-h); }
+  .run-btn:active:not(:disabled) { opacity: 0.8; }
+  .run-btn:disabled { opacity: 0.3; cursor: default; }
+
+  /* ── Log ── */
+  .log-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .log-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--sub);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .clear-btn {
+    background: none;
+    border: none;
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--sub);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+    transition: background 0.1s, color 0.1s;
+  }
+  .clear-btn:hover { color: var(--text); background: rgba(0,0,0,0.06); }
+
+  .log-box {
+    flex: 1;
+    background: var(--log-bg);
+    border-radius: 10px;
+    padding: 14px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .log-box pre {
+    font-family: 'Menlo', 'Monaco', monospace;
+    font-size: 11px;
+    color: var(--log-fg);
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .log-box pre .ok   { color: #30d158; }
+  .log-box pre .warn { color: #ffd60a; }
+  .log-box pre .err  { color: #ff453a; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>FCPXML TC 修正工具</h1>
+  <p>修正 Final Cut Pro → DaVinci Resolve 時間碼偏移</p>
+</div>
+
+<div class="drop-zone" id="dropZone" onclick="pickFile()">
+  <div class="drop-icon" id="dropIcon">↓</div>
+  <div class="drop-main" id="dropMain">將 .fcpxmld 拖曳至此</div>
+  <div class="drop-sub"  id="dropSub">或點按選擇…</div>
+</div>
+
+<button class="run-btn" id="runBtn" disabled onclick="runConvert()">
+  修正並輸出 FCPXML
+</button>
+
+<div class="log-header">
+  <span class="log-label">記錄</span>
+  <button class="clear-btn" onclick="clearLog()">清除</button>
+</div>
+<div class="log-box" id="logBox">
+  <pre id="logPre"></pre>
+</div>
+
+<script>
+  let pendingPath = null;
+
+  // ── Drop zone drag & drop ──
+  const dz = document.getElementById('dropZone');
+  dz.addEventListener('dragover',  e => { e.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', e => { dz.classList.remove('over'); });
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('over');
+    const files = e.dataTransfer.files;
+    if (files.length) setFile(files[0].path);
+  });
+
+  // ── File picker ──
+  async function pickFile() {
+    const path = await window.pywebview.api.pick_folder();
+    if (path) setFile(path);
+  }
+
+  function setFile(path) {
+    pendingPath = path;
+    const name = path.split('/').pop() || path;
+    document.getElementById('dropIcon').textContent = '📂';
+    document.getElementById('dropMain').textContent = name;
+    document.getElementById('dropSub').textContent  = '點按重新選擇…';
+    dz.classList.add('has-file');
+    document.getElementById('runBtn').disabled = false;
+    clearLog();
+    appendLog('已選：' + name + '\n');
+  }
+
+  // ── Run ──
+  async function runConvert() {
+    if (!pendingPath) return;
+    document.getElementById('runBtn').disabled = true;
+    await window.pywebview.api.run_convert(pendingPath);
+    document.getElementById('runBtn').disabled = false;
+  }
+
+  // ── Log ──
+  function appendLog(text) {
+    const pre = document.getElementById('logPre');
+    // 簡單色彩標記
+    const escaped = text
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const colored = escaped
+      .replace(/(✅[^\n]*)/g, '<span class="ok">$1</span>')
+      .replace(/(⚠[^\n]*)/g,  '<span class="warn">$1</span>')
+      .replace(/(❌[^\n]*)/g,  '<span class="err">$1</span>');
+    pre.innerHTML += colored;
+    document.getElementById('logBox').scrollTop = 99999;
+  }
+
+  function clearLog() {
+    document.getElementById('logPre').innerHTML = '';
+  }
+
+  // ── Python → JS bridge ──
+  window.appendLog = appendLog;
+</script>
+</body>
+</html>
